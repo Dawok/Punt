@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 private enum class StreamPart { Video, Header, Title, Chat, Error }
 
 /** Keep the video node attached while only its bounds and surrounding chrome change. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StreamLayout(
     viewModel: StreamViewModel,
@@ -47,6 +48,7 @@ fun StreamLayout(
     val follow by viewModel.followState.collectAsStateWithLifecycle()
     val account by viewModel.account.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
+    val typing = library.tab == ChannelTab.Live && WindowInsets.isImeVisible
     Layout(modifier = Modifier.fillMaxSize().background(if (landscape || pip || fullscreen) Color.Black else AppBackground), content = {
         // This remains the first child in every mode. Do not move it into conditional layouts.
         VideoPlayer(channel, viewModel.player, state.loading, viewModel::retryPlayback,
@@ -77,7 +79,7 @@ fun StreamLayout(
             }
             Box(Modifier.layoutId(StreamPart.Title)) { StreamTitle(channel, state.recording?.title) }
             Column(Modifier.layoutId(StreamPart.Chat)) {
-                if (!channel.isDemo) ChannelTabs(library.tab, viewModel::selectLibraryTab)
+                if (!typing && !channel.isDemo) ChannelTabs(library.tab, viewModel::selectLibraryTab)
                 if (library.tab == ChannelTab.Live) {
                     ChatPanel(viewModel, state.emotes, state.emoteWarnings, preferences, channel.isDemo,
                         Modifier.weight(1f).fillMaxWidth(), onLogin = onLogin, onPickerVisibility = onPickerVisibility)
@@ -101,13 +103,14 @@ fun StreamLayout(
             layout(width, height) { player.placeRelative(0, 0) }
         } else {
             fun flexibleWidth(w: Int, maxH: Int) = Constraints(minWidth = w, maxWidth = w, maxHeight = maxH.coerceAtLeast(0))
-            val header = requireNotNull(parts[StreamPart.Header]).measure(flexibleWidth(width, height))
-            val error = requireNotNull(parts[StreamPart.Error]).measure(flexibleWidth(width, height - header.height))
+            val chromeHeight = if (typing) 0 else height
+            val header = requireNotNull(parts[StreamPart.Header]).measure(flexibleWidth(width, chromeHeight))
+            val error = requireNotNull(parts[StreamPart.Error]).measure(flexibleWidth(width, chromeHeight - header.height))
             val bodyTop = header.height + error.height
             val bodyHeight = (height - bodyTop).coerceAtLeast(0)
             val videoWidth = if (landscape) (width * 1.6f / 2.6f).toInt() else width
-            val title = requireNotNull(parts[StreamPart.Title]).measure(flexibleWidth(videoWidth, bodyHeight))
-            val roomForVideo = (bodyHeight - title.height - if (landscape) 0 else 128.dp.roundToPx()).coerceAtLeast(0)
+            val title = requireNotNull(parts[StreamPart.Title]).measure(flexibleWidth(videoWidth, if (typing) 0 else bodyHeight))
+            val roomForVideo = (bodyHeight - title.height - if (landscape) 0 else 220.dp.roundToPx()).coerceAtLeast(0)
             // Leave room for the composer when the keyboard reduces the available height.
             val videoHeight = (videoWidth * 9 / 16).coerceAtMost(roomForVideo)
             val player = video.measure(Constraints.fixed(videoWidth, videoHeight))
@@ -116,15 +119,17 @@ fun StreamLayout(
                 if (landscape) bodyHeight else (bodyHeight - title.height - videoHeight).coerceAtLeast(0),
             ))
             layout(width, height) {
-                header.placeRelative(0, 0)
-                error.placeRelative(0, header.height)
+                if (!typing) {
+                    header.placeRelative(0, 0)
+                    error.placeRelative(0, header.height)
+                }
                 if (landscape) {
                     player.placeRelative(0, bodyTop + (bodyHeight - title.height - videoHeight) / 2)
-                    title.placeRelative(0, height - title.height)
+                    if (!typing) title.placeRelative(0, height - title.height)
                     chat.placeRelative(videoWidth, bodyTop)
                 } else {
                     player.placeRelative(0, bodyTop)
-                    title.placeRelative(0, bodyTop + videoHeight)
+                    if (!typing) title.placeRelative(0, bodyTop + videoHeight)
                     chat.placeRelative(0, bodyTop + videoHeight + title.height)
                 }
             }

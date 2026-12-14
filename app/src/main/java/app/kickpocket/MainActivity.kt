@@ -112,7 +112,7 @@ class MainActivity : ComponentActivity() {
             (current.recording == null && current.channel?.isLive == true && current.channel.playbackUrl != null)
         return supportsPip && !pipSuppressed && playable &&
             stream.player.state.value.playWhenReady && stream.player.state.value.error == null &&
-            (stream.player.state.value.playing || stream.player.state.value.buffering)
+            (stream.player.state.value.playing || stream.player.state.value.buffering || stream.player.state.value.recovering)
     }
 
     private fun pipParams(): PictureInPictureParams {

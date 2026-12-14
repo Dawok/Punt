@@ -44,7 +44,6 @@ data class PlayerState(
     val selectedQuality: String = "Auto",
     val liveOffsetMs: Long? = null,
     val recovering: Boolean = false,
-    val recoveryAttempt: Int = 0,
     val speed: Float = 1f,
 )
 
@@ -62,6 +61,14 @@ class PlayerController(private val context: Context, private val preferences: Pr
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Punt:playback-recovery").apply { setReferenceCounted(false) }
     private var pendingRetry: Runnable? = null
     private var loadedLive = false
+    private var refreshedLiveUrl: String? = null
+
+    fun updateLiveUrl(url: String) {
+        if (!loadedLive) return
+        refreshedLiveUrl = url
+        // A live playlist can end during a broadcaster reconnect.
+        if (engine?.playbackState == Player.STATE_ENDED) scheduleRecovery()
+    }
     private var activeRecording: ChannelRecording? = null
     private var lastCheckpointAt = 0L
     private var recoverableFailure = false
@@ -76,9 +83,11 @@ class PlayerController(private val context: Context, private val preferences: Pr
                         !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
                 applyQuality()
                 val changed = currentNetwork != network
-                currentNetwork = network
-                if (changed && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
-                    engine?.playWhenReady == true && (recoverableFailure || engine?.playbackState == Player.STATE_BUFFERING)) {
+                val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                currentNetwork = network.takeIf { validated }
+                val retryingBuffer = engine?.playbackState == Player.STATE_BUFFERING && recovery.attempts > 0
+                if (changed && validated && engine?.playWhenReady == true &&
+                    (pendingRetry != null || recoverableFailure || retryingBuffer)) {
                     pendingRetry?.let { progressHandler.removeCallbacks(it); progressHandler.postDelayed(it, 250) }
                         ?: scheduleRecovery()
                 }
@@ -104,12 +113,13 @@ class PlayerController(private val context: Context, private val preferences: Pr
                 val now = SystemClock.elapsedRealtime()
                 if (current.isPlaying && now - lastCheckpointAt >= 5_000) checkpoint()
                 if (current.currentPosition != lastPosition && current.isPlaying) {
+                    if (pendingRetry != null) cancelRecovery()
                     lastPosition = current.currentPosition
                     lastProgressAt = now
                     if (stableSince == 0L) stableSince = now
                     if (now - stableSince >= 30_000) { recovery.reset(); recoverableFailure = false }
                 } else {
-                    if (!current.isPlaying) stableSince = 0L
+                    stableSince = 0L
                     val stalled = current.playbackState == Player.STATE_BUFFERING || recoverableFailure ||
                         (current.playbackState == Player.STATE_READY && current.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE)
                     if (stalled && current.playWhenReady && current.mediaItemCount > 0 && now - lastProgressAt >= 20_000) {
@@ -158,20 +168,21 @@ class PlayerController(private val context: Context, private val preferences: Pr
     private fun scheduleRecovery() {
         val current = engine ?: return
         if (pendingRetry != null || current.mediaItemCount == 0 || !current.playWhenReady) return
-        val delay = recovery.nextDelayMs(current.playWhenReady)
+        val delay = recovery.nextDelayMs(current.playWhenReady, loadedLive)
         if (delay == null) {
             if (recoveryWakeLock.isHeld) recoveryWakeLock.release()
             mutable.update { it.copy(recovering = false, error = "Could not resume playback. Check your connection and retry.") }
             return
         }
-        mutable.update { it.copy(recovering = true, recoveryAttempt = recovery.attempts, error = null) }
-        recoveryWakeLock.acquire(delay + 25_000)
+        mutable.update { it.copy(recovering = true, error = null) }
+        if (delay < 30_000) recoveryWakeLock.acquire(delay + 25_000)
         val retry = Runnable {
             pendingRetry = null
             if (engine !== current || !current.playWhenReady || current.mediaItemCount == 0) return@Runnable
             val item = current.currentMediaItem ?: return@Runnable
             lastProgressAt = SystemClock.elapsedRealtime()
-            current.setMediaItem(item, if (loadedLive) C.TIME_UNSET else current.currentPosition)
+            val source = refreshedLiveUrl?.let { item.buildUpon().setUri(it).build() } ?: item
+            current.setMediaItem(source, if (loadedLive) C.TIME_UNSET else current.currentPosition)
             current.prepare()
         }
         pendingRetry = retry
@@ -194,15 +205,23 @@ class PlayerController(private val context: Context, private val preferences: Pr
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     mutable.update { it.copy(playWhenReady = playWhenReady) }
                     if (!playWhenReady) { cancelRecovery(); checkpoint() }
-                    else if (recoverableFailure && player.playbackState == Player.STATE_IDLE) scheduleRecovery()
+                    else {
+                        lastProgressAt = SystemClock.elapsedRealtime()
+                        if (recoverableFailure && player.playbackState == Player.STATE_IDLE) scheduleRecovery()
+                    }
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     mutable.update { it.copy(playing = isPlaying) }
                 }
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) checkpoint(ended = true)
+                    if (playbackState == Player.STATE_ENDED) {
+                        cancelRecovery()
+                        recoverableFailure = false
+                        checkpoint(ended = true)
+                    }
                     mutable.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING, playWhenReady = player.playWhenReady) }
                     if (playbackState == Player.STATE_READY) {
+                        recoverableFailure = false
                         cancelRecovery()
                         mutable.update { it.copy(error = null) }
                     }
@@ -211,9 +230,12 @@ class PlayerController(private val context: Context, private val preferences: Pr
                     mutable.update { it.copy(speed = playbackParameters.speed) }
                 }
                 override fun onPlayerError(error: PlaybackException) {
-                    val httpStatus = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                    val httpStatus = generateSequence<Throwable>(error) { it.cause }
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
                     recoverableFailure = error.errorCode in setOf(PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
                         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) ||
+                        (loadedLive && (httpStatus in listOf(401, 403, 404, 410) ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED)) ||
                         httpStatus == 408 || httpStatus == 429 || (httpStatus != null && httpStatus >= 500)
                     if (recoverableFailure && player.playWhenReady) {
                         scheduleRecovery()
@@ -250,6 +272,7 @@ class PlayerController(private val context: Context, private val preferences: Pr
         recovery.reset()
         recoverableFailure = false
         loadedLive = live
+        refreshedLiveUrl = null
         lastPosition = 0
         lastProgressAt = SystemClock.elapsedRealtime()
         stableSince = 0

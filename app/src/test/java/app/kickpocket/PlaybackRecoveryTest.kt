@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackRecoveryTest {
+    @Test fun liveRetriesContinueAtCappedRateUntilPausedOrReset() {
+        val recovery = PlaybackRecovery()
+        for (delay in listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)) {
+            assertEquals(delay, recovery.nextDelayMs(true, live = true))
+        }
+        repeat(20) { assertEquals(30_000L, recovery.nextDelayMs(true, live = true)) }
+        assertNull(recovery.nextDelayMs(false, live = true))
+        recovery.reset()
+        assertEquals(1_000L, recovery.nextDelayMs(true, live = true))
+    }
+
     @Test fun pauseDoesNotConsumeRetriesAndFailuresEventuallyStop() {
         val recovery = PlaybackRecovery()
         assertNull(recovery.nextDelayMs(false))

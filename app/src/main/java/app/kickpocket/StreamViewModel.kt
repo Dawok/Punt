@@ -410,7 +410,10 @@ class StreamViewModel(application: Application) : AndroidViewModel(application) 
         if (channel.chatroomId != old.chatroomId) {
             chatJob?.cancel(); chatJob = null; startChat()
         }
-        if (channel.isLive && (!old.isLive || retryPlayback)) channel.playbackUrl?.let { player.load(it, true, channel.title, channel.displayName) }
+        if (channel.isLive) channel.playbackUrl?.let {
+            if (!old.isLive || retryPlayback) player.load(it, true, channel.title, channel.displayName)
+            else player.updateLiveUrl(it)
+        }
         else if (!channel.isLive && old.isLive) player.stop()
     }
 

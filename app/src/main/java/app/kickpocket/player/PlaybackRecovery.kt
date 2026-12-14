@@ -1,12 +1,13 @@
 package app.kickpocket.player
 
-/** One retry budget per uninterrupted playback attempt, reset after sustained progress. */
+/** Recordings have a retry budget. Live streams keep polling at a capped rate. */
 class PlaybackRecovery {
     var attempts: Int = 0
         private set
 
-    fun nextDelayMs(playWhenReady: Boolean): Long? {
-        if (!playWhenReady || attempts >= 5) return null
+    fun nextDelayMs(playWhenReady: Boolean, live: Boolean = false): Long? {
+        if (!playWhenReady) return null
+        if (attempts >= 5) return if (live) 30_000L else null
         return listOf(1_000L, 2_000L, 4_000L, 8_000L, 15_000L)[attempts++]
     }
 

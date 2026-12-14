@@ -88,16 +88,19 @@ fun ChatPanel(
     }
     val hidden = messages.size - visible.size
     Column(modifier.background(AppBackground)) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (sample) "Sample chat" else "Stream chat" + if (hidden > 0) " · $hidden hidden" else "", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            ConnectionLabel(connection, sample)
+        // Measure the composer first, even with a tall keyboard or multiple warnings.
+        Column(Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (sample) "Sample chat" else "Stream chat" + if (hidden > 0) " · $hidden hidden" else "", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                ConnectionLabel(connection, sample)
+            }
+            if (warnings.isNotEmpty()) {
+                Text(warnings.joinToString(" "), color = MaterialTheme.colorScheme.error, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+            }
+            ChatMessageList(visible, connection, emotes, preferences, Modifier.weight(1f).fillMaxWidth(),
+                mentionUsername = account.account?.username.takeIf { preferences.highlightMentions })
         }
-        if (warnings.isNotEmpty()) {
-            Text(warnings.joinToString(" "), color = MaterialTheme.colorScheme.error, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
-        }
-        ChatMessageList(visible, connection, emotes, preferences, Modifier.weight(1f).fillMaxWidth(),
-            mentionUsername = account.account?.username.takeIf { preferences.highlightMentions })
         SessionChatComposer(viewModel, sample, emotes, preferences.animatedEmotes, preferences.emoteUsage, onLogin, onPickerVisibility)
     }
 }
