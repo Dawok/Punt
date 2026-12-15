@@ -31,6 +31,17 @@ class DiscoveryTest {
         assertEquals("next", offline.cursor)
     }
 
+    @Test fun previewsSupportDirectUrlsAndLiveChannelIds() {
+        val cards = DiscoveryParser.followed(AppJson.parseToJsonElement("""{"channels":[
+            {"channel_slug":"one","is_live":true,"channel_id":42},
+            {"slug":"two","livestream":{"is_live":true,"thumbnail":"https://example.com/live.jpg"}},
+            {"slug":"three","is_live":true,"thumbnail_url":"https://example.com/preview.jpg"}
+        ]}""")).items
+        assertEquals("https://web.kick.com/api/v1/channels/42/thumbnail.jpeg?height=360", cards[0].thumbnail)
+        assertEquals("https://example.com/live.jpg", cards[1].thumbnail)
+        assertEquals("https://example.com/preview.jpg", cards[2].thumbnail)
+    }
+
     @Test fun categoryPagingUsesOnlyPageNumber() {
         val page = DiscoveryParser.categories(AppJson.parseToJsonElement("""{"current_page":2,"next_page_url":"https://example.com/unsafe","data":[{"id":15,"name":"Category","slug":"category","viewers":100,"banner":{"src":"https://example.com/category.webp"}}]}"""))
         assertEquals("3", page.cursor)

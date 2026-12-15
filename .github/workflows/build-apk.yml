@@ -134,8 +134,8 @@ jobs:
         run: |
           test -s artifacts/punt.apk
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "::notice::Release $RELEASE_TAG already exists. Bump versionName to publish a new release."
-            exit 0
+            echo "::error::Release $RELEASE_TAG already exists. Bump versionName to publish a new release."
+            exit 1
           fi
           cat > "$RUNNER_TEMP/release-notes.md" <<EOF
           Automatically built preview APK from main.

@@ -23,6 +23,9 @@ class ApiException(val status: Int, message: String) : IOException(message)
 data class EmoteCatalog(val emotes: Map<String, Emote>, val warnings: List<String>)
 
 class KickRepository(val http: OkHttpClient = defaultHttpClient()) {
+    suspend fun history(channelId: Long) =
+        KickParser.history(getJson("https://kick.com/api/v2/channels/$channelId/messages"))
+
     suspend fun search(query: String): KickSearchResult = KickSearch.parse(getJson(KickSearch.url(query)))
     suspend fun videos(channel: KickChannel): RecordingPage = MediaParser.videos(getJson(MediaRequests.videos(channel.id)), channel.slug)
 

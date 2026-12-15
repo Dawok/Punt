@@ -8,6 +8,10 @@ import app.kickpocket.data.CategoryCard
 import app.kickpocket.data.ChannelCard
 import app.kickpocket.data.KickSearch
 import app.kickpocket.data.KickSearchState
+import app.kickpocket.data.ChannelInput
+import app.kickpocket.data.DiscoveryParser
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -39,6 +43,21 @@ class BrowseViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private val mutableSearch = MutableStateFlow(KickSearchState())
     val search = mutableSearch.asStateFlow()
+
+    private val previewSlots = Semaphore(3)
+    private val previews = android.util.LruCache<String, Pair<Long, String?>>(64)
+
+    suspend fun preview(slug: String): String? = previewSlots.withPermit {
+        val now = android.os.SystemClock.elapsedRealtime()
+        previews.get(slug)?.takeIf { now - it.first < 60_000 }?.let { return@withPermit it.second }
+        try {
+            val channel = app.repository.channel(ChannelInput.normalize(slug))
+            val url = if (channel.isLive) DiscoveryParser.previewUrl(channel.id) else null
+            previews.put(slug, now to url)
+            url
+        } catch (error: CancellationException) { throw error }
+        catch (_: Exception) { null }
+    }
 
     fun search(input: String) {
         searchJob?.cancel()

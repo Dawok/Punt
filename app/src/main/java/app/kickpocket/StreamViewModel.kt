@@ -360,8 +360,29 @@ class StreamViewModel(application: Application) : AndroidViewModel(application) 
         val sessionBuffer = buffer
         val requestGeneration = generation
         chatJob = viewModelScope.launch(Dispatchers.IO) {
+            var historyJob: Job? = null
+            var start = sessionBuffer.beginHistory()
             KickChatClient(repository.http).collect(channel.chatroomId,
-                onState = { if (generation == requestGeneration && foreground) mutableConnection.value = it },
+                onState = { connection ->
+                    if (generation == requestGeneration && foreground) mutableConnection.value = connection
+                    when (connection) {
+                        ChatConnection.Reconnecting -> {
+                            historyJob?.cancel()
+                            start = sessionBuffer.beginHistory()
+                        }
+                        ChatConnection.Connected -> {
+                            val boundary = start
+                            historyJob = launch {
+                                try {
+                                    val history = repository.history(channel.id)
+                                    if (isActive) sessionBuffer.mergeHistory(boundary, history)
+                                } catch (error: CancellationException) { throw error }
+                                catch (_: Exception) { /* Live chat remains usable without history. */ }
+                            }
+                        }
+                        else -> Unit
+                    }
+                },
                 onEvent = sessionBuffer::apply,
                 channelId = channel.id,
             )

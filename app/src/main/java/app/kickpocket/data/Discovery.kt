@@ -19,6 +19,15 @@ data class CategoryCard(val id: Long, val slug: String, val name: String, val im
 data class BrowsePage<T>(val items: List<T>, val cursor: String? = null)
 
 object DiscoveryParser {
+    fun previewUrl(channelId: Long) =
+        "https://web.kick.com/api/v1/channels/$channelId/thumbnail.jpeg?height=360"
+
+    private fun JsonObject.preview(): String? {
+        val image = obj("thumbnail")
+        return listOf(image?.text("src"), image?.text("url"), text("thumbnail"), text("thumbnail_url"))
+            .firstOrNull { it?.startsWith("https://") == true }
+    }
+
     fun streams(root: JsonElement): BrowsePage<ChannelCard> {
         val data = root.asObject()?.obj("data") ?: throw IOException("Kick returned an unexpected stream list.")
         val items = data.array("livestreams").mapNotNull { item ->
@@ -27,7 +36,7 @@ object DiscoveryParser {
             val slug = channel.text("slug") ?: return@mapNotNull null
             ChannelCard(slug, channel.text("username") ?: slug, stream.text("title") ?: slug,
                 stream.obj("category")?.text("name") ?: "", stream.number("viewer_count") ?: 0,
-                channel.text("profile_pic"), stream.obj("thumbnail")?.text("src"))
+                channel.text("profile_pic"), stream.preview() ?: channel.number("id")?.let(::previewUrl))
         }
         return BrowsePage(items.distinctBy { it.slug }, data.obj("pagination")?.text("next_cursor"))
     }
@@ -65,7 +74,8 @@ object DiscoveryParser {
                     ?: live?.array("categories")?.firstOrNull()?.asObject()?.text("name") ?: "",
                 channel.number("viewer_count") ?: live?.number("viewer_count") ?: 0,
                 channel.text("profile_picture") ?: channel.obj("user")?.text("profile_pic"),
-                channel.obj("thumbnail")?.text("src") ?: live?.obj("thumbnail")?.text("src"))
+                channel.preview() ?: live?.preview()
+                    ?: (channel.number("channel_id") ?: live?.number("channel_id") ?: channel.number("id"))?.let(::previewUrl))
         }
         return BrowsePage(items.distinctBy { it.slug }, data.text("nextCursor") ?: data.text("next_cursor"))
     }

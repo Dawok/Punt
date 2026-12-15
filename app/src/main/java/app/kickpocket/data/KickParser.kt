@@ -27,6 +27,11 @@ object KickParser {
         )
     }
 
+    fun history(root: JsonElement): List<ChatMessage> =
+        root.asObject()?.obj("data")?.array("messages")?.mapNotNull { item ->
+            item.asObject()?.let(::message)
+        }?.asReversed().orEmpty()
+
     fun message(root: JsonObject): ChatMessage? {
         val sender = root.obj("sender") ?: return null
         val identity = sender.obj("identity")

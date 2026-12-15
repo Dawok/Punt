@@ -120,7 +120,7 @@ fun PuntApp(viewModel: StreamViewModel, browseModel: BrowseViewModel, pipState: 
                     followedChannels = followed, onPin = viewModel::toggleFavorite,
                     updateVersion = updates.available?.versionName, search = search, onSearch = browseModel::search,
                     onLibrary = { library = true }, onOpenSaved = viewModel::openSaved,
-                    onRemoveHistory = viewModel::removeHistory)
+                    onRemoveHistory = viewModel::removeHistory, loadPreview = browseModel::preview)
             } else {
                 StreamLayout(viewModel, state, preferences, landscape, fullscreen, pip,
                     onFullscreen = { fullscreen = !fullscreen }, onSettings = { settings = true }, onLogin = { login = true },

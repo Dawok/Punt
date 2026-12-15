@@ -87,6 +87,9 @@ import androidx.compose.ui.unit.sp
 import app.kickpocket.StreamState
 import app.kickpocket.data.AppPreferences
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.CachePolicy
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun HomeScreen(
@@ -112,11 +115,16 @@ fun HomeScreen(
     onLibrary: () -> Unit = {},
     onOpenSaved: (ChannelRecording, Long?) -> Unit = { _, _ -> },
     onRemoveHistory: (ChannelRecording) -> Unit = {},
+    loadPreview: suspend (String) -> String? = { null },
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     var sortMenu by remember { mutableStateOf(false) }
     var accountMenu by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+    var previewRefresh by remember { mutableStateOf(0L) }
+    val previews = remember(browse.channels, followedChannels) {
+        (followedChannels + browse.channels).associateBy { it.slug }
+    }
     LaunchedEffect(browse.tab, browse.category?.id, browse.sort) { gridState.scrollToItem(0) }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(160.dp),
@@ -202,15 +210,8 @@ fun HomeScreen(
                     Text("Pinned channels", fontSize = 12.sp, color = SubtleColor)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(preferences.favoriteChannels, key = { it.slug }) { channel ->
-                            Surface(shape = RoundedCornerShape(12.dp), color = PanelColor,
-                                modifier = Modifier.clickable(enabled = !state.loading) { onOpen(channel.slug) }) {
-                                Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Avatar(channel.avatarUrl, channel.displayName, 28)
-                                    Text(channel.displayName, fontSize = 12.sp, maxLines = 1,
-                                        modifier = Modifier.padding(start = 8.dp).widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
-                                    PinButton(true, channel.displayName) { onPin(channel) }
-                                }
-                            }
+                            SavedChannelTile(channel, previews[channel.slug], loadPreview, previewRefresh, enabled = !state.loading,
+                                onClick = { onOpen(channel.slug) }, onUnpin = { onPin(channel) })
                         }
                     }
                 }
@@ -223,14 +224,8 @@ fun HomeScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(preferences.recentChannels, key = { it.slug }) { channel ->
-                        Surface(shape = RoundedCornerShape(12.dp), color = PanelColor,
-                            modifier = Modifier.clickable(enabled = !state.loading) { onOpen(channel.slug) }) {
-                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Avatar(channel.avatarUrl, channel.displayName, 28)
-                                Text(channel.displayName, fontSize = 12.sp, maxLines = 1,
-                                    modifier = Modifier.padding(start = 8.dp).widthIn(max = 110.dp), overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                        SavedChannelTile(channel, previews[channel.slug], loadPreview, previewRefresh, enabled = !state.loading,
+                            onClick = { onOpen(channel.slug) }, onUnpin = null)
                     }
                 }
             }
@@ -251,7 +246,7 @@ fun HomeScreen(
                     BrowseTab.Categories -> "Browse categories"
                     BrowseTab.Following -> "Following · live now"
                 }, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = onRefresh, enabled = !browse.loading) { Icon(Icons.Default.Refresh, "Refresh channels", tint = SubtleColor) }
+                IconButton(onClick = { previewRefresh = System.currentTimeMillis(); onRefresh() }, enabled = !browse.loading) { Icon(Icons.Default.Refresh, "Refresh channels", tint = SubtleColor) }
             }
         }
         if (browse.tab != BrowseTab.Following) {
@@ -299,7 +294,7 @@ fun HomeScreen(
                 }
             } else {
                 items(browse.channels, key = { "channel:${it.slug}" }) { channel ->
-                    ChannelTile(channel, enabled = !state.loading, onClick = { onOpen(channel.slug) },
+                    ChannelTile(channel, loadPreview, previewRefresh, enabled = !state.loading, onClick = { onOpen(channel.slug) },
                         pinned = preferences.favoriteChannels.any { it.slug == channel.slug },
                         onPin = { onPin(RecentChannel(channel.slug, channel.username, channel.avatar)) })
                 }
@@ -329,14 +324,70 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ChannelTile(channel: ChannelCard, enabled: Boolean, onClick: () -> Unit, pinned: Boolean, onPin: () -> Unit) {
+private fun SavedChannelTile(
+    channel: RecentChannel, live: ChannelCard?, loadPreview: suspend (String) -> String?,
+    refresh: Long, enabled: Boolean, onClick: () -> Unit, onUnpin: (() -> Unit)?,
+) {
+    val preview = rememberPreview(channel.slug, live?.thumbnail, refresh, loadPreview)
+    Surface(shape = RoundedCornerShape(12.dp), color = PanelColor,
+        modifier = Modifier.width(164.dp).clickable(enabled = enabled, onClick = onClick)) {
+        Column {
+            preview?.let { url ->
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9)) {
+                    StreamPreview(url, channel.avatarUrl, channel.displayName, refresh)
+                    Text(live?.let { "LIVE · ${compactCount(it.viewers)}" } ?: "LIVE",
+                        color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
+                            .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+            Row(Modifier.padding(start = 8.dp, end = if (onUnpin == null) 8.dp else 0.dp).height(48.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Avatar(channel.avatarUrl, channel.displayName, 26)
+                Text(channel.displayName, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 6.dp).weight(1f))
+                if (onUnpin != null) PinButton(true, channel.displayName, onUnpin)
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberPreview(slug: String, url: String?, refresh: Long, load: suspend (String) -> String?): String? {
+    var preview by remember(slug, url) { mutableStateOf(url) }
+    LaunchedEffect(slug, url, refresh) {
+        if (url == null) preview = load(slug)
+    }
+    return preview
+}
+
+@Composable
+private fun StreamPreview(url: String?, avatar: String?, name: String, refresh: Long) {
+    val context = LocalContext.current
+    var failed by remember(url, refresh) { mutableStateOf(false) }
+    if (url == null || failed) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Avatar(avatar, name, 48) }
+    } else {
+        // Kick reuses the same URL across live sessions.
+        val request = remember(context, url, refresh) {
+            ImageRequest.Builder(context).data(url).diskCachePolicy(CachePolicy.DISABLED)
+                .memoryCacheKey("$url-${System.currentTimeMillis() / 60_000}").build()
+        }
+        AsyncImage(model = request, contentDescription = null, onError = { failed = true },
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun ChannelTile(channel: ChannelCard, loadPreview: suspend (String) -> String?, refresh: Long,
+    enabled: Boolean, onClick: () -> Unit, pinned: Boolean, onPin: () -> Unit) {
     Surface(color = PanelColor, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
         .testTag("channel-tile-${channel.slug}").clickable(enabled = enabled, onClick = onClick)) {
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                if (channel.thumbnail != null) AsyncImage(model = channel.thumbnail, contentDescription = null,
-                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else Box(Modifier.align(Alignment.Center)) { Avatar(channel.avatar, channel.username, 48) }
+                val preview = rememberPreview(channel.slug, channel.thumbnail, refresh, loadPreview)
+                StreamPreview(preview, channel.avatar, channel.username, refresh)
                 Box(Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(bottomStart = 12.dp))) {
                     PinButton(pinned, channel.username, onPin)
                 }
