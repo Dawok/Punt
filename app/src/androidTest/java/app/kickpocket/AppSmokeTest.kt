@@ -7,6 +7,9 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -88,6 +91,33 @@ class AppSmokeTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithContentDescription("Animated emotes").performClick()
         compose.onNodeWithText("Done").performClick()
+    }
+
+    @Test fun swipeMinimizesAndRestoresTheSamePlaybackSession() {
+        val model = ViewModelProvider(compose.activity)[StreamViewModel::class.java]
+        compose.runOnUiThread { openPlaybackFixture(compose.activity) }
+        val player = model.player.player
+        val video = compose.onNodeWithTag("video-player")
+        fun minimize() = video.performTouchInput {
+            swipe(Offset(width * 0.25f, height * 0.2f), Offset(width * 0.25f, height * 0.85f))
+        }
+        minimize()
+        compose.onNodeWithContentDescription("Watch channel").assertIsDisplayed()
+        val mini = compose.onNodeWithTag("mini-player").assertIsDisplayed()
+        val before = mini.fetchSemanticsNode().boundsInRoot.left
+        mini.performTouchInput { swipeLeft() }
+        assertTrue(mini.fetchSemanticsNode().boundsInRoot.left < before)
+        mini.performClick()
+        compose.onNodeWithText("Sample chat").assertIsDisplayed()
+        compose.runOnUiThread {
+            assertTrue(player === model.player.player)
+            assertEquals(1, player.mediaItemCount)
+            assertTrue(player.playWhenReady)
+        }
+        minimize()
+        compose.onNodeWithContentDescription("Close mini-player").performClick()
+        mini.assertDoesNotExist()
+        compose.runOnUiThread { assertEquals(0, player.mediaItemCount) }
     }
 
     @Test fun fullscreenKeepsPlayerAndBackReturnsToChat() {

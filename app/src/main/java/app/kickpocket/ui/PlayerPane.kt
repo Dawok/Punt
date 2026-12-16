@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -52,6 +53,8 @@ fun VideoPlayer(
     saved: Boolean = false,
     onSave: () -> Unit = {},
     onBookmark: () -> Unit = {},
+    onMinimize: (() -> Unit)? = null,
+    minimized: Boolean = false,
 ) {
     val state by controller.state.collectAsStateWithLifecycle()
     val error = state.error ?: playbackError
@@ -61,19 +64,25 @@ fun VideoPlayer(
     var nativeView by remember { mutableStateOf<PlayerView?>(null) }
     var hint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(hint) { if (hint != null) { kotlinx.coroutines.delay(1_200); hint = null } }
-    PlayerGestures(nativeView, controller, recording != null) { hint = it }
+    val compact = pip || minimized
+    if (!compact) PlayerGestures(nativeView, controller, recording != null) { hint = it }
     val view = LocalView.current
     DisposableEffect(view, state.playing, state.buffering, pip) {
         view.keepScreenOn = !pip && (state.playing || state.buffering)
         onDispose { view.keepScreenOn = false }
     }
-    Box(modifier.testTag("video-player").background(Color.Black), contentAlignment = Alignment.Center) {
-        if ((recording?.playbackUrl ?: channel.playbackUrl.takeIf { recording == null && channel.isLive }) != null) {
+    val minimize by rememberUpdatedState(onMinimize)
+    val playable = (recording?.playbackUrl ?: channel.playbackUrl.takeIf { recording == null && channel.isLive }) != null
+    Box(modifier.swipeToMinimize(playable && !compact && onMinimize != null) { minimize?.invoke() }
+        .testTag("video-player").background(Color.Black), contentAlignment = Alignment.Center) {
+        if (playable) {
             AndroidView(
                 factory = { context -> PlayerView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     player = controller.player
                     nativeView = this
+                    // Keep Media3's menu and invoke it from the top control.
+                    findViewById<View>(androidx.media3.ui.R.id.exo_settings).visibility = View.GONE
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     setShowNextButton(false)
                     setShowPreviousButton(false)
@@ -85,14 +94,14 @@ fun VideoPlayer(
                     if (it.player !== controller.player) it.player = controller.player
                     it.setShowFastForwardButton(recording != null || channel.isDemo)
                     it.setShowRewindButton(recording != null || channel.isDemo)
-                    it.useController = !pip
+                    it.useController = !compact
                     it.controllerShowTimeoutMs = if (qualityMenu || videoMenu) 0 else 3_000
-                    if (pip) it.hideController() else if (qualityMenu || videoMenu) it.showController()
+                    if (compact) it.hideController() else if (qualityMenu || videoMenu) it.showController()
                 },
                 onRelease = { it.player = null; if (nativeView === it) nativeView = null },
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if (!pip && !loading) {
+        } else if (!compact && !loading) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Outlined.LiveTv, null, tint = SubtleColor, modifier = Modifier.size(30.dp))
                 Text(if (recording != null) "Recording unavailable" else if (!channel.isLive) "Channel is offline" else "Stream unavailable", color = Color.White,
@@ -100,7 +109,7 @@ fun VideoPlayer(
                 Text(if (recording != null) "Retry or choose another recording." else "You can still hang out in chat.", color = SubtleColor, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             }
         }
-        if (!pip && controlsVisible && error == null) {
+        if (!compact && controlsVisible && error == null) {
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
                 .padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -150,24 +159,31 @@ fun VideoPlayer(
                         }
                     }
                 }
-                IconButton(onClick = onFullscreen) {
+                if (playable) IconButton(onClick = {
+                    nativeView?.findViewById<View>(androidx.media3.ui.R.id.exo_settings)?.performClick()
+                }) {
+                    Icon(Icons.Default.Settings, "Video settings", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+            }
+            if (playable) {
+                IconButton(onClick = onFullscreen, modifier = Modifier.align(Alignment.BottomEnd)) {
                     Icon(if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                         if (fullscreen) "Exit fullscreen" else "Fullscreen", tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
         }
-        if (error != null && !pip) {
+        if (error != null && !compact) {
             Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.9f)).padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(error, color = Color.White, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onRetry, enabled = !loading) { Text(if (loading) "Retrying…" else if (recording != null) "Retry video" else "Retry stream") }
             }
-        } else if (loading) CircularProgressIndicator(Modifier.size(if (pip) 16.dp else 28.dp), color = KickGreen, strokeWidth = 2.dp)
-        if (state.recovering && !pip) Text("Reconnecting stream",
+        } else if (loading) CircularProgressIndicator(Modifier.size(if (compact) 16.dp else 28.dp), color = KickGreen, strokeWidth = 2.dp)
+        if (state.recovering && !compact) Text("Reconnecting stream",
             color = Color.White, fontSize = 12.sp,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
                 .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(6.dp)).padding(horizontal = 10.dp, vertical = 6.dp))
-        if (hint != null && !pip) Text(hint.orEmpty(), color = Color.White,
+        if (hint != null && !compact) Text(hint.orEmpty(), color = Color.White,
             modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.8f), RoundedCornerShape(8.dp)).padding(12.dp))
     }
 }

@@ -22,6 +22,8 @@ adb install -r punt.apk
 
 Browse channels or enter a channel name or Kick link in the search field and tap the arrow. Sign in to send chat messages, follow channels, and use account emotes; watching and pinning channels work without an account.
 
+Swipe down on the video to keep watching while browsing. Drag the mini-player to move it, tap to expand, or tap **×** to close.
+
 Tap **LIVE** to return to the current stream after pausing. Use Settings to adjust chat text size, animated emotes, and video quality for Wi-Fi and mobile data.
 
 ## Build and run

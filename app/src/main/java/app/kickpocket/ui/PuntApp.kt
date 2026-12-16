@@ -11,9 +11,20 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -32,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,6 +91,15 @@ fun PuntApp(viewModel: StreamViewModel, browseModel: BrowseViewModel, pipState: 
     val activity = requireNotNull(LocalActivity.current)
     val keyboard = LocalSoftwareKeyboardController.current
     val channel = state.channel
+    var minimized by rememberSaveable(channel?.slug, state.recording?.id) { mutableStateOf(false) }
+    val mini = minimized && !pip && channel != null
+    var horizontal by rememberSaveable { mutableFloatStateOf(1f) }
+    var vertical by rememberSaveable { mutableFloatStateOf(1f) }
+    val expand = {
+        minimized = false
+        keyboard?.hide()
+        browseModel.search("")
+    }
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val pending = pendingAlert
         pendingAlert = null
@@ -107,13 +128,21 @@ fun PuntApp(viewModel: StreamViewModel, browseModel: BrowseViewModel, pipState: 
         }
     }
     BackHandler(enabled = !pip && (channel != null || state.loading || browse.category != null)) {
-        if (fullscreen) fullscreen = false else if (channel != null || state.loading) viewModel.leave() else browseModel.backToCategories()
+        when {
+            fullscreen -> fullscreen = false
+            mini && browse.category != null -> browseModel.backToCategories()
+            channel != null || state.loading -> viewModel.leave()
+            else -> browseModel.backToCategories()
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = AppBackground, contentColor = MaterialTheme.colorScheme.onBackground) {
-        Box(if (pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            if (channel == null) {
-                HomeScreen(state, preferences, browse, account, viewModel::open,
+        BoxWithConstraints(if (pip) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            if (channel == null || mini) {
+                HomeScreen(state, preferences, browse, account, onOpen = { input ->
+                    if (mini && state.recording == null && input == channel?.slug) expand()
+                    else viewModel.open(input)
+                },
                     onSettings = { settings = true }, onLogin = { login = true }, onSignOut = browseModel::signOut,
                     onTab = browseModel::select, onSort = browseModel::sort, onCategory = browseModel::category, onCategoryBack = browseModel::backToCategories,
                     onRefresh = browseModel::refresh, onMore = browseModel::more,
@@ -121,10 +150,39 @@ fun PuntApp(viewModel: StreamViewModel, browseModel: BrowseViewModel, pipState: 
                     updateVersion = updates.available?.versionName, search = search, onSearch = browseModel::search,
                     onLibrary = { library = true }, onOpenSaved = viewModel::openSaved,
                     onRemoveHistory = viewModel::removeHistory, loadPreview = browseModel::preview)
-            } else {
+            }
+            if (channel != null) {
+                val width = minOf(216.dp, maxWidth * 0.56f, maxHeight * 1.4f)
+                val height = width * (9f / 16f)
+                val density = LocalDensity.current
+                val margin = with(density) { 10.dp.toPx() }
+                val travelX = with(density) { (maxWidth - width).toPx() - 2 * margin }.coerceAtLeast(1f)
+                val travelY = with(density) { (maxHeight - height).toPx() - 2 * margin }.coerceAtLeast(1f)
+                val window = if (mini) Modifier.offset {
+                    IntOffset((margin + horizontal * travelX).roundToInt(), (margin + vertical * travelY).roundToInt())
+                }.size(width, height) else Modifier.fillMaxSize()
                 StreamLayout(viewModel, state, preferences, landscape, fullscreen, pip,
                     onFullscreen = { fullscreen = !fullscreen }, onSettings = { settings = true }, onLogin = { login = true },
-                    onPickerVisibility = { emotePicker = it })
+                    onPickerVisibility = { emotePicker = it }, modifier = window, minimized = mini,
+                    onMinimize = {
+                        keyboard?.hide()
+                        fullscreen = false
+                        minimized = true
+                    })
+                if (mini) {
+                    Box(window.testTag("mini-player").pointerInput(travelX, travelY) {
+                        detectDragGestures { change, delta ->
+                            change.consume()
+                            horizontal = (horizontal + delta.x / travelX).coerceIn(0f, 1f)
+                            vertical = (vertical + delta.y / travelY).coerceIn(0f, 1f)
+                        }
+                    }.clickable(onClickLabel = "Expand player", onClick = expand)) {
+                        IconButton(onClick = viewModel::leave, modifier = Modifier.align(Alignment.TopEnd)) {
+                            Icon(Icons.Default.Close, "Close mini-player", tint = Color.White,
+                                modifier = Modifier.background(Color.Black.copy(alpha = 0.65f), CircleShape).padding(5.dp).size(18.dp))
+                        }
+                    }
+                }
             }
         }
     }

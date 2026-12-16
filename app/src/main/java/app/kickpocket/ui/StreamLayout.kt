@@ -42,21 +42,26 @@ fun StreamLayout(
     onFullscreen: () -> Unit,
     onSettings: () -> Unit,
     onLogin: () -> Unit,
+    modifier: Modifier = Modifier,
     onPickerVisibility: (Boolean) -> Unit = {},
+    minimized: Boolean = false,
+    onMinimize: (() -> Unit)? = null,
 ) {
     val channel = requireNotNull(state.channel)
     val follow by viewModel.followState.collectAsStateWithLifecycle()
     val account by viewModel.account.collectAsStateWithLifecycle()
     val library by viewModel.library.collectAsStateWithLifecycle()
     val typing = library.tab == ChannelTab.Live && WindowInsets.isImeVisible
-    Layout(modifier = Modifier.fillMaxSize().background(if (landscape || pip || fullscreen) Color.Black else AppBackground), content = {
+    val compact = pip || minimized
+    val chatState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    Layout(modifier = modifier.fillMaxSize().background(if (landscape || pip || fullscreen) Color.Black else AppBackground), content = {
         // This remains the first child in every mode. Do not move it into conditional layouts.
         VideoPlayer(channel, viewModel.player, state.loading, viewModel::retryPlayback,
-            Modifier.layoutId(StreamPart.Video), fullscreen = fullscreen, onFullscreen = onFullscreen, pip = pip,
+            Modifier.layoutId(StreamPart.Video), fullscreen = fullscreen, onFullscreen = onFullscreen, pip = pip, minimized = minimized, onMinimize = onMinimize,
             recording = state.recording, playbackError = state.error.takeIf { state.recording != null },
             saved = state.recording?.let { recording -> preferences.watchLater.any { VideoLibrary.key(it) == VideoLibrary.key(recording) } } == true,
             onSave = { state.recording?.let(viewModel::saveRecording) }, onBookmark = viewModel::bookmarkRecording)
-        if (!pip && !fullscreen) {
+        if (!compact && !fullscreen) {
             Row(Modifier.layoutId(StreamPart.Header).background(AppBackground).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = viewModel::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to channels") }
                 Avatar(channel.avatarUrl, channel.displayName, 30)
@@ -81,8 +86,10 @@ fun StreamLayout(
             Column(Modifier.layoutId(StreamPart.Chat)) {
                 if (!typing && !channel.isDemo) ChannelTabs(library.tab, viewModel::selectLibraryTab)
                 if (library.tab == ChannelTab.Live) {
-                    ChatPanel(viewModel, state.emotes, state.emoteWarnings, preferences, channel.isDemo,
-                        Modifier.weight(1f).fillMaxWidth(), onLogin = onLogin, onPickerVisibility = onPickerVisibility)
+                    chatState.SaveableStateProvider(channel.slug) {
+                        ChatPanel(viewModel, state.emotes, state.emoteWarnings, preferences, channel.isDemo,
+                            Modifier.weight(1f).fillMaxWidth(), onLogin = onLogin, onPickerVisibility = onPickerVisibility)
+                    }
                 } else ChannelRecordings(library, state.recording?.id, viewModel::openRecording,
                     onRefresh = { viewModel.loadLibrary() }, onMore = { viewModel.loadLibrary(more = true) },
                     modifier = Modifier.weight(1f).fillMaxWidth(), saved = preferences.watchLater.map(VideoLibrary::key).toSet(),
@@ -98,7 +105,7 @@ fun StreamLayout(
         val height = constraints.maxHeight
         val parts = measurables.associateBy { it.layoutId }
         val video = requireNotNull(parts[StreamPart.Video])
-        if (pip || fullscreen) {
+        if (compact || fullscreen) {
             val player = video.measure(Constraints.fixed(width, height))
             layout(width, height) { player.placeRelative(0, 0) }
         } else {
